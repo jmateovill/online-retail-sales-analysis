@@ -1,0 +1,17 @@
+# Data
+data/
+*.csv
+*.xlsx
+
+# Databases
+*.db
+*.sqlite
+
+# SQLite Browser
+*.sqbpro
+
+# RStudio
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata

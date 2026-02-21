@@ -1,0 +1,242 @@
+---
+title: "E-commerce Sales Analysis for Online Retail Data from UCI ML repo"
+author: "John Matthew Villanueva"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,       # Show code by default
+  warning = FALSE,   # Hide warnings
+  message = FALSE    # Hide package startup messages
+)
+```
+
+## 1. Introduction
+This project analyses transactional e-commerce sales data to understand overall revenue performance, identify key revenue-driving products, and explore geographic sales patterns. The objective is to provide data-driven insights that can support business decision-making related to sales strategy, inventory planning, and market focus.
+
+## 2. Data Overview
+The dataset contains transaction-level records from an online retail business. Each row represents a single product line item within an invoice, including information on product details, quantity sold, unit price, transaction date, and customer location.
+
+* Source: Kaggle: https://www.kaggle.com/datasets/jihyeseo/online-retail-data-set-from-uci-ml-repo
+* Collaborator: Jihye Sofia Seo 
+* Subject Area: Business
+
+```{r variables, echo=FALSE}
+library(tibble)
+
+tibble(
+  Variable = c("`InvoiceNo`",
+               "`StockCode`",
+               "`Description`",
+               "`Quantity`",
+               "`InvoiceDate`",
+               "`UnitPrice`",
+               "`CustomerID`",
+               "`Country`"),
+  Description = c("Invoice number. Codes starting with letter 'c', indicates a cancellation.",
+                  "Product code.",
+                  "Product name.",
+                  "The quantities of each product per transaction.",
+                  "Invoice Date and time. The day and time when each transaction was generated.",
+                  "Unit price. Product price per unit.",
+                  "Unique customer identifier.",
+                  "Customer's country")
+) %>%
+  knitr::kable()
+```
+
+
+## 3. Data Processing & Cleaning
+To ensure accurate analysis, several data cleaning steps were applied. Transactions with missing customer identifiers were removed, as they cannot be attributed to individual customers. Records with negative quantities or non-positive prices were excluded to eliminate returns, cancellations, and invalid transactions. A revenue column was created by multiplying quantity and unit price, and the invoice date was converted to a proper datetime format.
+
+### 3.1 Installing Packages
+```{r libraries}
+library(tidyverse)
+library(lubridate)
+library(readxl)
+library(dplyr)
+library(ggplot2)
+```
+
+### 3.2 Importing Dataset
+```{r import-data}
+# Use appropriate importing method based on how your data is obtained (e.g. dataset in .csv format
+# should use read_csv() which requires library(readr))
+sales <- read_excel("C:/Users/JM/Documents/Data Analytics/data projects/retail sales analysis/data/online_retail.xlsx")
+```
+
+### 3.3 Previewing Dataset
+```{r preview-data}
+glimpse(sales)
+summary(sales)
+colSums(is.na(sales)) # checking missing values in each columns
+
+# Checks total number of negative quantity (returns)
+sales %>%
+  filter(Quantity < 0) %>%
+  nrow()
+```
+Raw data contains 541,909 transactions and 8 columns (variables). Identified the number of missing values on each columns to help in data cleaning later on, as well as negative values for returns.
+
+### 3.4 Cleaning and Formatting
+Cleaning the dataset by removing missing values, specifically for `CustomerID`. Ignoring the negative values in `Quantity` caused by returns and cancellations to focus on the realized revenue. Removing the invalid prices to avoid miscalculations. Lastly, adding a column for `Revenue` for each transactions.
+```{r cleaning-data}
+sales_clean <- sales %>%
+  filter(!is.na(CustomerID)) %>%            # remove missing customers
+  filter(Quantity > 0) %>%                  # remove returns
+  filter(UnitPrice > 0) %>%                 # remove invalid prices
+  mutate(
+    InvoiceDate = as_datetime(InvoiceDate),
+    Revenue = Quantity * UnitPrice
+  )
+```
+Validating cleaned sales dataset.
+```{r validate-data}
+summary(sales_clean)
+glimpse(sales_clean)
+```
+
+## 4. Analysis
+- Total revenue: Sum of realized revenue per sale.
+```{r total-revenue}
+total_revenue <- sales_clean %>%
+  summarise(total_revenue = scales::comma(sum(Revenue))) %>%
+  knitr::kable(
+    align = "l",
+    caption = "Total Revenue Across All Transactions") 
+
+total_revenue
+```
+
+- Monthly trends: Grouping by month to show the trend of sales in the course of time.
+```{r monthly-trend}
+monthly_revenue <- sales_clean %>%
+  mutate(month = floor_date(InvoiceDate, "month")) %>%
+  group_by(month) %>%
+  summarise(monthly_revenue = sum(Revenue))
+
+ggplot(monthly_revenue, aes(x = month, y = monthly_revenue)) +
+  geom_line() +
+  labs(
+    title = "Monthly Revenue Trend",
+    x = "Month",
+    y = "Revenue"
+  ) +
+  theme_minimal()
+```
+
+- Top products: Highlighting the products that generated the most revenue.
+```{r top-products}
+top_products <- sales_clean %>%
+  group_by(Description) %>%
+  summarise(
+    total_revenue = sum(Revenue),
+    total_quantity = sum(Quantity),
+    revenue_per_quantity = sum(Revenue) / sum(Quantity)
+  ) %>%
+  arrange(desc(total_revenue)) %>%
+  slice_head(n = 10)
+
+ggplot(top_products, aes(x = reorder(Description, total_revenue), y = total_revenue)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Top 10 Products by Revenue",
+    x = "Product",
+    y = "Revenue"
+  ) +
+  theme_minimal()
+```
+
+- Revenue by country: Geographic location in relation to revenue generated.
+```{r country-revenue}
+country_revenue <- sales_clean %>%
+  group_by(Country) %>%
+  summarise(total_revenue = sum(Revenue)) %>%
+  arrange(desc(total_revenue))
+
+country_revenue_table <- country_revenue %>%
+  slice_head(n = 10) %>%
+  mutate(
+    "Total Revenue" = scales::comma(total_revenue, accuracy = 1)
+  ) %>%
+  select(Country, "Total Revenue") %>%
+  knitr::kable(caption = "Top 10 Countries by Total Revenue")
+
+country_revenue_table
+```
+
+- Customer Segmentation: Identifying customer behavior based on purchase recency, frequency, monetary (RFM Analysis)
+```{r customer-segmentation}
+rfm_data <- sales_clean %>%                       # prepare customer-level data
+  group_by(CustomerID) %>%
+  summarise(
+    last_purchase = max(InvoiceDate),
+    frequency = n_distinct(InvoiceNo),
+    monetary = sum(Revenue),
+    .groups = "drop"
+  )
+
+analysis_date <- max(sales_clean$InvoiceDate)     # use most recent date as reference
+
+rfm_data <- rfm_data %>%                          # calculate recency
+  mutate(
+    recency = as.numeric(difftime(analysis_date, last_purchase, units = "days"))
+  )
+
+rfm_scores <- rfm_data %>%                        # rfm quartile scores
+  mutate(
+    r_score = ntile(-recency, 4),                 # lower recency = better
+    f_score = ntile(frequency, 4),
+    m_score = ntile(monetary, 4)
+  )
+
+rfm_scores <- rfm_scores %>%                      # 444 - best customers, 111 - lowest engagement
+  mutate(
+    rfm_segment = paste(r_score, f_score, m_score, sep = "")
+  )
+
+rfm_summary <- rfm_scores %>%
+  group_by(rfm_segment) %>%
+  summarise(
+    customers = n(),
+    avg_revenue = mean(monetary),
+    est_total_revenue = sum(monetary),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(est_total_revenue))
+
+rfm_summary %>%                                   # Top Customer Segments by Average Revenue
+  slice_head(n = 10) %>%
+  mutate(
+    `Average Revenue` = scales::comma(avg_revenue, accuracy = 1),
+    `Calculated Total Revenue` = scales::comma(est_total_revenue, accuracy = 1)
+  ) %>%
+  select(
+    Segment = rfm_segment,
+    Customers = customers,
+    `Average Revenue`,
+    `Calculated Total Revenue`
+  ) %>%
+  knitr::kable(
+    align = "lll",
+    caption = "Top Customer Segments by Calculated Total Revenue (RFM Analysis)"
+  )
+```
+
+## 5. Key Insights
+- Revenue exhibits noticeable variation over time, suggesting potential seasonality or promotional effects.
+- A small subset of products contributes a disproportionately large share of total revenue.
+- Sales are concentrated in a limited number of geographic markets, indicating potential dependency on specific regions.
+- High-value and loyal customers exhibit both high frequency and monetary scores, indicating strong lifetime value potential.
+
+## 6. Business Recommendations
+Based on the analysis, the following actions are recommended:
+
+- Prioritize inventory availability and marketing efforts for top-performing products. Huge amount of revenue generated by top-products strongly implies a significant product demand.
+- Align sales and promotional strategies with historically strong revenue periods. Strategic product marketing during those periods is highly suggested.
+- Explore opportunities to expand or diversify into underrepresented geographic markets. Revenue generated showing heavy reliance on European countries.
+- Track and analyze returns separately to better understand customer dissatisfaction. Few instance of feedback/review of a product on description instead of being a product name was observed. 
+- Consider re-engagement campaign for at-risk customers that shows declining recency despite having strong historical purchase value. Optional but consider incentivizing high-value and loyal customers for long-term growth.
